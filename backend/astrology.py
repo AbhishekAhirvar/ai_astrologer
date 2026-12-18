@@ -115,7 +115,6 @@ def calculate_julian_day(year: int, month: int, day: int,
         dt = tz.localize(datetime(year, month, day, hour, minute))
         dt_utc = dt.astimezone(pytz.UTC)
         
-        logger.info(f"Calculating Julian Day for input {year}-{month}-{day} {hour}:{minute} {timezone_str} (UTC: {dt_utc})")
         
         jd = swe.julday(dt_utc.year, dt_utc.month, dt_utc.day, 
                          dt_utc.hour + dt_utc.minute / 60.0)
@@ -146,7 +145,10 @@ def calculate_planetary_positions(jd: float) -> Dict:
         
         for planet_name, planet_id in PLANET_IDS.items():
             try:
-                result = swe.calc_ut(jd, planet_id, swe.FLG_SIDEREAL)
+                result = swe.calc_ut(jd, planet_id, swe.FLG_SIDEREAL | swe.FLG_SPEED)
+                # Shadbala uses longitude speed and equatorial declination.
+                speed = result[0][3]
+                declination = swe.calc_ut(jd, planet_id, swe.FLG_EQUATORIAL)[0][1]
                 longitude = result[0][0]
                 
                 sign, degree, sign_num = get_zodiac_sign(longitude)
@@ -156,6 +158,9 @@ def calculate_planetary_positions(jd: float) -> Dict:
                     'sign': sign,
                     'degree': round(degree, 2),
                     'sign_num': sign_num,
+                    'speed': speed,
+                    'declination': declination,
+                    'is_retrograde': speed < 0,
                     'abs_pos': round(longitude, 2)
                 }
             except swe.Error as e:
@@ -172,6 +177,9 @@ def calculate_planetary_positions(jd: float) -> Dict:
             'sign': sign,
             'degree': round(degree, 2),
             'sign_num': sign_num,
+            'speed': chart_data['rahu']['speed'],
+            'declination': -chart_data['rahu']['declination'],
+            'is_retrograde': chart_data['rahu']['is_retrograde'],
             'abs_pos': round(ketu_pos, 2)
         }
         
@@ -354,13 +362,14 @@ def calculate_compound_relationship(planet_name: str, sign_num: int,
 
 def generate_vedic_chart(name: str, year: int, month: int, day: int,
                         hour: int, minute: int, city: str, 
-                        lat: float, lon: float, timezone_str: str = "Asia/Kolkata") -> Union[Dict, ChartResponse]:
+                        lat: float, lon: float, timezone_str: str = "Asia/Kolkata",
+                        *, include_reading: bool = False) -> Union[Dict, ChartResponse]:
     """
     Generate complete Vedic astrology chart with all calculations.
     Returns a Pydantic Model (ChartResponse) for robustness.
     """
     try:
-        logger.info(f"Generating chart for {name} ({city}, {year}-{month}-{day}) Tz: {timezone_str}")
+        logger.info("Generating chart")
         
         # 1. Validation Layer
         validate_input(year, month, day, hour, minute, lat, lon)
@@ -462,6 +471,21 @@ def generate_vedic_chart(name: str, year: int, month: int, day: int,
             vargas=varga_data
         )
         
+        if include_reading:
+            from backend.kp_calculations import calculate_kp_reading
+            from backend.dasha_system import VimshottariDashaSystem
+            from backend.schemas import ShadbalaData
+            from backend.shadbala import calculate_shadbala_for_chart
+
+            now = datetime.now(pytz.UTC)
+            as_of = swe.julday(now.year, now.month, now.day, now.hour + now.minute / 60 + now.second / 3600)
+            response.shadbala = ShadbalaData(total_shadbala=calculate_shadbala_for_chart(response))
+            # Reuse the UTC birth instant derived from the user's India-local birth time.
+            response.complete_dasha = VimshottariDashaSystem().calculate_complete_dasha(
+                response.planets["moon"].abs_pos, jd, as_of
+            )
+            response.kp_data = calculate_kp_reading(response, jd, lat, lon, as_of)
+
         logger.info("Chart generation completed successfully (Pydantic).")
         return response
         

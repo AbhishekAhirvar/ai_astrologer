@@ -76,6 +76,8 @@ class KPPlanetInfo(BaseModel):
     star_lord: str
     sub_lord: str
     longitude: float
+    house: Optional[int] = None
+    significators: Optional[List[int]] = None
 
 class ShadbalaData(BaseModel):
     """Shadbala (Planetary Strength) Data"""

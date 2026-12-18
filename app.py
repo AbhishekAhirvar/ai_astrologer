@@ -3,7 +3,8 @@ import asyncio
 import hashlib
 from backend.location import get_location_data
 from backend.astrology import generate_vedic_chart
-from backend.ai import get_astrology_prediction_stream, get_followup_questions
+from backend.ai import get_astrology_prediction_stream
+from backend.guru import suggestions as fixed_suggestions, IST
 from backend.chart_renderer import generate_all_charts, generate_single_varga, get_chart_json
 from backend.shadbala_renderer import create_shadbala_plots
 from backend.dasha_renderer import create_dasha_html
@@ -23,8 +24,9 @@ MAX_REQUESTS_PER_MINUTE = 10
 CHARTS_DIR = "./generated_charts"
 REPORT_CACHE = {}
 
-def get_report_cache_key(name, dob, tob, place):
-    return hashlib.md5(f"{name}{dob}{tob}{place}".encode()).hexdigest()
+def get_report_cache_key(name, dob, tob, place, gender):
+    key = (name, dob, tob, place, gender, datetime.now(IST).date())
+    return hashlib.sha256(repr(key).encode()).hexdigest()
 
 def check_rate_limit(identifier="default"):
     now = time.time()
@@ -55,7 +57,7 @@ async def generate_report(name, gender, dob_date, dob_time, place_name):
     if not all([name, dob_date, dob_time, place_name]):
         return "⚠️ All fields are required!", None, None, None, None, None, None, None
     
-    cache_key = get_report_cache_key(name, dob_date, dob_time, place_name)
+    cache_key = get_report_cache_key(name, dob_date, dob_time, place_name, gender)
     if cache_key in REPORT_CACHE:
         # Validate cache: check if file paths still exist (important for HF Spaces)
         cached_result = REPORT_CACHE[cache_key]
@@ -64,13 +66,13 @@ async def generate_report(name, gender, dob_date, dob_time, place_name):
         files_exist = all(f and os.path.exists(f) for f in files_to_check if f)
         
         if files_exist:
-            logger.info(f"Serving report from cache for {name}")
+            logger.info("Serving cached report")
             return cached_result
         else:
-            logger.warning(f"Cache invalidated for {name} - files no longer exist")
+            logger.warning("Cached files no longer exist")
             del REPORT_CACHE[cache_key]  # Remove stale cache
 
-    logger.info(f"Generating report for: {name} ({dob_date} {dob_time}) at {place_name}")
+    logger.info("Generating chart report")
     cleanup_old_charts(CHARTS_DIR)
 
     try:
@@ -101,10 +103,11 @@ async def generate_report(name, gender, dob_date, dob_time, place_name):
         chart = await asyncio.to_thread(
             generate_vedic_chart, 
             name, year, month, day, hour, minute, place_name, 
-            lat, lon, "Asia/Kolkata"
+            lat, lon, "Asia/Kolkata", include_reading=True
         )
-        if hasattr(chart, 'metadata'): chart.metadata.gender = gender
-        elif '_metadata' in chart: chart['_metadata']['gender'] = gender
+        if isinstance(chart, dict) or chart.error:
+            raise ValueError("Chart calculation failed")
+        chart.metadata.gender = gender
         
         # Blocking chart rendering
         chart_images = await asyncio.to_thread(generate_all_charts, chart, person_name=name, output_dir=CHARTS_DIR)
@@ -116,24 +119,9 @@ async def generate_report(name, gender, dob_date, dob_time, place_name):
         await asyncio.to_thread(create_planetary_table_image, chart, table_path)
         await asyncio.to_thread(create_detailed_nakshatra_table, chart, nak_table_path)
 
-        # New Visualizations - Generate on-the-fly
-        from backend.shadbala import calculate_shadbala_for_chart
-        from backend.dasha_system import VimshottariDashaSystem
-        import pytz
-        import swisseph as swe
-        
-        # Calculate Shadbala
-        shadbala_data = await asyncio.to_thread(calculate_shadbala_for_chart, chart)
-        shadbala_img, _ = await asyncio.to_thread(create_shadbala_plots, chart, CHARTS_DIR, shadbala_data)
-        
-        # Calculate Complete Dasha
-        dasha_sys = VimshottariDashaSystem()
-        now_utc = datetime.now(pytz.UTC)
-        cur_jd = swe.julday(now_utc.year, now_utc.month, now_utc.day, now_utc.hour + now_utc.minute/60.0)
-        birth_jd = swe.julday(year, month, day, hour + minute/60.0)
-        moon_pos = chart.planets['moon'].abs_pos
-        complete_dasha = await asyncio.to_thread(dasha_sys.calculate_complete_dasha, moon_pos, birth_jd, cur_jd)
-        dasha_html_content = await asyncio.to_thread(create_dasha_html, complete_dasha)
+        # Both the report and chat consume the same precomputed values.
+        shadbala_img, _ = await asyncio.to_thread(create_shadbala_plots, chart, CHARTS_DIR)
+        dasha_html_content = await asyncio.to_thread(create_dasha_html, chart.complete_dasha)
 
         # Summary Text
         if hasattr(chart, 'planets'):
@@ -387,7 +375,7 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
             yield history, "", gr.Button(visible=False), gr.Button(visible=False), gr.Button(visible=False)
             return
         
-        api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY")
+        api_key = os.getenv("OPENAI_API_KEY") or os.getenv("KEY")
         if api_key:
             api_key = api_key.strip()
         
@@ -404,24 +392,11 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
         history.append({"role": "assistant", "content": ""})
         yield history, "", gr.Button(visible=False), gr.Button(visible=False), gr.Button(visible=False)
 
-        # 1. Stream Prediction and Fetch Suggestions in Parallel
         try:
-            # Use legacy mode if selected (with custom system instruction)
-            if bot_mode == "legacy":
-                from backend.ai import OMKAR_SYSTEM_INSTRUCTION_V2, OMKAR_SYSTEM_INSTRUCTION
-                system_instr = OMKAR_SYSTEM_INSTRUCTION_V2 if is_kp else OMKAR_SYSTEM_INSTRUCTION
-                stream_gen = get_astrology_prediction_stream(
-                    chart_data, user_input, api_key=api_key, history=history[:-2], 
-                    is_kp_mode=is_kp, system_instruction=system_instr, model=model
-                )
-            else:
-                # Use new 4-bot system
-                stream_gen = get_astrology_prediction_stream(
-                    chart_data, user_input, api_key=api_key, history=history[:-2], 
-                    is_kp_mode=is_kp, bot_mode=bot_mode, model=model
-                )
-            sug_task = asyncio.create_task(get_followup_questions(api_key=api_key, chart_data=chart_data, is_kp_mode=is_kp, history=history))
-
+            stream_gen = get_astrology_prediction_stream(
+                chart_data, user_input, api_key=api_key, is_kp_mode=is_kp,
+                bot_mode=bot_mode, model=model,
+            )
             full_text = ""
             async for chunk in stream_gen:
                 full_text += chunk
@@ -429,17 +404,11 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
                 yield history, "", gr.Button(visible=False), gr.Button(visible=False), gr.Button(visible=False)
         except Exception as e:
             logger.error(f"Stream error: {e}")
-            history[-1]["content"] = f"⚠️ AI Error: {str(e)}. Please check your quota or try again later."
+            history[-1]["content"] = "⚠️ Answer unavailable. Please retry."
             yield history, "", gr.Button(visible=False), gr.Button(visible=False), gr.Button(visible=False)
             return
 
-        # 2. Update Suggestions after stream finishes
-        try:
-            suggestions = await sug_task
-        except Exception as e:
-            logger.error(f"Suggestions error: {e}")
-            suggestions = ["What does this mean?", "Any remedies?", "Future outlook?"]
-
+        suggestions = fixed_suggestions(user_input)
         yield history, "", gr.Button(value=suggestions[0], visible=True), gr.Button(value=suggestions[1], visible=True), gr.Button(value=suggestions[2], visible=True)
 
     # Wrappers
@@ -495,6 +464,9 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
         [name, gender, dob_date, dob_time, place_name],
         [chart_summary, planetary_table_img, nakshatra_detailed_img, d1_chart, chart_state, varga_chart_img, shadbala_chart_img, dasha_html],
         show_progress="minimal"
+    ).then(
+        lambda: ([], [], *(gr.Button("", visible=False) for _ in range(6))),
+        outputs=[v_chatbot, kp_chatbot, v_s_btn1, v_s_btn2, v_s_btn3, kp_s_btn1, kp_s_btn2, kp_s_btn3],
     )
     
     # Update varga on dropdown change

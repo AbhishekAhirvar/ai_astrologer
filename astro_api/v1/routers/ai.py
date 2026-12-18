@@ -2,14 +2,17 @@
 AI Prediction Router
 Handles AI astrological prediction endpoints
 """
-from typing import Dict, Any, List
+from typing import List, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.ai import get_astrology_prediction
 from backend.logger import logger
-from astro_api.v1.deps import get_api_key, get_client_ip, check_rate_limit
+from backend.guru import suggestions, lookup, detect_question_type
+from backend.schemas import ChartResponse
+from astro_api.v1.config import Settings, get_settings
+from astro_api.v1.deps import check_rate_limit
 
 
 router = APIRouter(prefix="/ai", tags=["AI"])
@@ -17,8 +20,9 @@ router = APIRouter(prefix="/ai", tags=["AI"])
 
 class PredictionRequest(BaseModel):
     """Request model for AI predictions"""
-    chart_data: Dict[str, Any] = Field(..., description="Chart data from generate-chart endpoint")
+    chart_data: ChartResponse = Field(..., description="Chart data from generate-chart endpoint")
     question: str = Field(..., min_length=1, max_length=500)
+    bot_mode: Literal["lite", "pro"] = "pro"
     is_kp_mode: bool = Field(default=False, description="Use KP astrology mode")
 
 
@@ -31,8 +35,7 @@ class PredictionResponse(BaseModel):
 @router.post("/predict", response_model=PredictionResponse, dependencies=[Depends(check_rate_limit)])
 async def ai_predict(
     request: PredictionRequest,
-    api_key: str = Depends(get_api_key),
-    client_ip: str = Depends(get_client_ip)
+    settings: Settings = Depends(get_settings),
 ) -> PredictionResponse:
     """
     Get AI astrological prediction
@@ -41,32 +44,15 @@ async def ai_predict(
     - **question**: Astrological question to ask
     - **is_kp_mode**: Use Krishnamurti Paddhati (KP) astrology mode
     """
-    logger.info(f"AI prediction request from {client_ip}: {request.question[:50]}...")
-    
+    api_key = settings.openai_api_key
+    if not api_key and not lookup(request.question) and detect_question_type(request.question) != "general":
+        raise HTTPException(status_code=503, detail="AI service not configured")
     try:
-        # Get prediction
-        response = get_astrology_prediction(
-            request.chart_data,
-            request.question,
-            api_key=api_key,
-            is_kp_mode=request.is_kp_mode
+        answer = await get_astrology_prediction(
+            request.chart_data, request.question, api_key=api_key,
+            is_kp_mode=request.is_kp_mode, bot_mode=request.bot_mode,
         )
-        
-        # Parse response for suggestions
-        text = response
-        suggestions: List[str] = []
-        
-        if "[SUGGESTIONS]" in response:
-            parts = response.split("[SUGGESTIONS]")
-            text = parts[0].strip()
-            # Split by || for robust separation
-            sug_raw = parts[1].split("||")
-            suggestions = [s.strip(" -.?*\"") for s in sug_raw if s.strip()][:3]
-        
-        return PredictionResponse(answer=text, suggestions=suggestions)
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error in AI prediction: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error in AI prediction: {str(e)}")
+        return PredictionResponse(answer=answer, suggestions=suggestions(request.question))
+    except Exception as exc:
+        logger.error("Prediction failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Prediction unavailable") from exc

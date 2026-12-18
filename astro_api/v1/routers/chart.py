@@ -2,6 +2,7 @@
 Chart Generation Router
 Handles birth chart generation endpoints
 """
+import asyncio
 from datetime import datetime
 from typing import Optional
 
@@ -66,7 +67,6 @@ async def generate_chart(
     - **birth_time**: Time in HH:MM format
     - **birth_place**: Location name (e.g., "New Delhi, India")
     """
-    logger.info(f"Chart generation request from {client_ip}: {request.name} at {request.birth_place}")
     
     try:
         # Parse date and time
@@ -83,26 +83,25 @@ async def generate_chart(
             )
         
         lat, lon, address = loc_data
-        logger.info(f"Location resolved: {address} ({lat}, {lon})")
         
         # Generate chart
-        chart = generate_vedic_chart(
+        chart = await asyncio.to_thread(
+            generate_vedic_chart,
             request.name,
             dt.year, dt.month, dt.day,
             hour, minute,
             request.birth_place,
-            lat, lon
+            lat, lon, include_reading=True,
         )
         
         # Check for errors
-        if hasattr(chart, 'error') and chart.error:
-            raise HTTPException(status_code=500, detail=chart.error)
+        if isinstance(chart, dict) or chart.error:
+            raise HTTPException(status_code=500, detail="Chart calculation failed")
         
         # Add gender to metadata
         if hasattr(chart, 'metadata'):
             chart.metadata.gender = request.gender
         
-        logger.info(f"Chart generated successfully for {request.name}")
         return chart
         
     except HTTPException:

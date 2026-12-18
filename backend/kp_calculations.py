@@ -227,13 +227,13 @@ def calculate_vimshottari_dasha(moon_lon: float, birth_jd: float, current_jd: Op
 
 def generate_kp_data(jd: float, lat: float, lon: float, 
                      planetary_positions: Dict[str, Dict[str, float]],
-                     moon_lon: float) -> Dict[str, Any]:
+                     moon_lon: float, current_jd: Optional[float] = None) -> Dict[str, Any]:
     """Generate complete KP data with expert refinements."""
     try:
         # Ensure KP Ayanamsa is set before any planetary position dependent calculation
         swe.set_sid_mode(KP_AYANAMSA)
         
-        cusps = calculate_placidus_cusps(jd, lat, lon)
+        cusps = {h: dict(c) for h, c in calculate_placidus_cusps(jd, lat, lon).items()}
         
         for h_num, data in cusps.items():
             deg = data['cusp_degree']
@@ -260,7 +260,7 @@ def generate_kp_data(jd: float, lat: float, lon: float,
                     'longitude': round(deg, 4)
                 }
 
-        dasha = calculate_vimshottari_dasha(moon_lon, jd)
+        dasha = calculate_vimshottari_dasha(moon_lon, jd, current_jd)
         
         return {
             'cusps': cusps,
@@ -272,3 +272,39 @@ def generate_kp_data(jd: float, lat: float, lon: float,
     except Exception as e:
         logger.error(f"KP Data generation failed: {e}")
         raise
+
+
+def calculate_kp_reading(chart, jd, lat, lon, as_of):
+    """Freeze Krishnamurti/Placidus facts at generation, preserving the Lahiri chart."""
+    from backend.config import PLANET_IDS
+    from backend.kp_significators import SIGN_LORDS, calculate_planet_significators
+    from backend.schemas import KPData
+
+    try:
+        swe.set_sid_mode(KP_AYANAMSA)
+        positions = {
+            name: {"longitude": swe.calc_ut(jd, planet_id, swe.FLG_SIDEREAL)[0][0]}
+            for name, planet_id in PLANET_IDS.items()
+        }
+        positions["ketu"] = {"longitude": (positions["rahu"]["longitude"] + 180) % 360}
+        data = KPData.model_validate(generate_kp_data(
+            jd, lat, lon, positions, positions["moon"]["longitude"], current_jd=as_of
+        ))
+    finally:
+        swe.set_sid_mode(DEFAULT_AYANAMSA)
+
+    # The significator engine needs the KP occupants and owners, not whole-sign houses.
+    occupants = {h: [] for h in data.cusps}
+    owners = {h: SIGN_LORDS[c.sign] for h, c in data.cusps.items()}
+    stars = {name.capitalize(): item.star_lord for name, item in data.planets.items()}
+    kp_planets = {}
+    for name, item in data.planets.items():
+        # The nearest preceding cusp owns this longitude, including across 0 degrees.
+        house = min(data.cusps, key=lambda h: (item.longitude - data.cusps[h].cusp_degree) % 360)
+        item.house = house
+        occupants[house].append(name.capitalize())
+        kp_planets[name] = chart.planets[name].model_copy(update={"house": house})
+    view = chart.model_copy(update={"planets": kp_planets, "kp_data": data})
+    for name, item in data.planets.items():
+        item.significators = calculate_planet_significators(name, view, occupants, owners, stars)
+    return data

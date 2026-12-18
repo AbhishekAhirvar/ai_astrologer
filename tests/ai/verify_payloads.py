@@ -17,7 +17,7 @@ chart = generate_vedic_chart(
     hour=10, minute=30,
     city="Mumbai",
     lat=19.0760, lon=72.8777,
-    timezone_str="Asia/Kolkata",
+    timezone_str="Asia/Kolkata", include_reading=True,
     
 )
 
@@ -43,11 +43,7 @@ for system_name, is_kp, mode, bot_name in configs:
     prompt, builder = get_bot_config(is_kp, mode)
     
     # Build payload
-    if mode == "pro":
-        payload = builder(chart, sample_query)
-    else:
-        payload = builder(chart)
-    
+    payload = builder(chart, sample_query)
     print(f"Payload size: {len(payload)} chars")
     print(f"\nPayload preview (first 500 chars):")
     print("-" * 80)
