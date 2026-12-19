@@ -5,100 +5,54 @@ colorFrom: indigo
 colorTo: purple
 sdk: gradio
 sdk_version: 6.3.0
+python_version: "3.12"
 app_file: app.py
 pinned: false
 ---
 
-# 🪐 AI Astrologer
+# AI Astrologer
 
-An AI-powered **Vedic & KP Astrology** platform powered by **OpenAI GPT-5** (2026 Responses API).
+[Open the Astrologer Space](https://huggingface.co/spaces/abhishekahirvar/ai_astrologer)
 
-[![Hugging Face Spaces](https://img.shields.io/badge/🤗%20Hugging%20Face-Spaces-blue)](https://huggingface.co/spaces/abhishekahirvar/ai_astrologer)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![Gradio 6.3](https://img.shields.io/badge/Gradio-6.3-orange.svg)](https://gradio.app/)
+Generate a birth chart, select Parashara or KP, then ask a focused question in English, Hindi or Hinglish. Python calculates both charts. The Guru interprets selected facts from the chosen system. Treat readings as traditional interpretations, especially for health and financial questions.
 
-## ✨ Features
+| Try this | Expected behavior |
+| --- | --- |
+| “10th cusp sub-lord?” in KP | Read the stored cusp locally without a model call. |
+| “Meri shaadi kab hogi?” | Select marriage indicators and return a concise Hinglish interpretation. |
+| “Tell me everything” in a new chat | Ask for a topic before sharing chart data. |
 
-### 🕉️ Vedic AI Chat
-- Traditional Parashara Vedic analysis
-- 15+ instant quick questions
-- Dasha timing predictions
-- Shadbala strength analysis
+Lite answers have an 80-word limit and Pro answers have a 140-word limit. Three fixed suggestions appear separately. Topic selection covers career, marriage, wealth, health, education and foreign travel.
 
-### 🧭 KP AI Chat  
-- Krishnamurti Paddhati (KP) system
-- Sub-lord significator analysis
-- House cusp-based predictions
-- Ruling planets for timing
+## Run locally
 
-### 📊 Birth Chart Generator
-- **D1 Rasi** - Birth chart
-- **D9 Navamsa** - Marriage & destiny
-- **Shadbala** - Planetary strength visualization
-- **Vimshottari Dasha** - Complete timeline
-- **20+ Divisional Charts** - D2 to D60
+Use Python 3.12 in the project root. Start either the Gradio interface or the independent FastAPI service.
 
-### 🤖 AI Models
-- **GPT-5-nano** - Low reasoning (fast)
-- **GPT-5-mini** - Minimal reasoning (balanced)
-
-### 🎯 Bot Modes
-- **PRO** - Maximum accuracy
-- **LITE** - Token-optimized
-- **LEGACY** - Classic behavior
-
-## 🚀 Quick Start
-
-### 1. Clone & Install
-```bash
-git clone https://github.com/AbhishekAhirvar/ai_astrologer.git
-cd ai_astrologer
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -c 'from app import demo, custom_css; demo.launch(server_name="127.0.0.1", share=False, css=custom_css)'
 ```
 
-### 2. Configure API Key
-Create a `.env` file:
-```env
-OPENAI_API_KEY=your_openai_api_key_here
+For the API, run `python -m uvicorn fastapi_app:app --host 127.0.0.1 --port 8000` and open [interactive docs](http://127.0.0.1:8000/docs).
+
+1. Check `GET /api/v1/health` for provider configuration.
+2. Send `name`, `gender`, `birth_date` (YYYY-MM-DD), `birth_time` (HH:MM) and `birth_place` to `POST /api/v1/chart/generate`. The default timezone is Asia/Kolkata. Place lookup requires internet.
+3. Pass the returned object as `chart_data` to `POST /api/v1/ai/predict` with `question`, `is_kp_mode` and `bot_mode` (`lite` or `pro`).
+
+## Configuration and privacy
+
+Set `KEY` for OpenAI interpretation in the environment or Space secrets. The API also reads a local `.env`. Keep keys out of Git. Place names go to the geocoder. Interpretation requests send the question and selected chart facts to the provider. Avoid identifying details in questions.
+
+## Verify the backend
+
+```sh
+python -m pip install 'pytest>=8,<9' pytest-asyncio
+python -m pytest -q tests
+LIVE_GEOCODING=1 python -m pytest -q tests/backend/test_backend.py
 ```
 
-### 3. Run
-```bash
-python app.py
-```
-Opens at: `http://localhost:7860`
+Run with provider credentials unset for offline checks. The last command explicitly checks New Delhi against the live geocoder. Optional provider and VedAstro integrations require their own dependencies or credentials.
 
-## 🧪 Testing
-```bash
-pip install -r requirements-dev.txt
-pytest tests/backend/ -v
-```
-
-## 📁 Project Structure
-```
-ai_astrologer/
-├── app.py                 # Gradio UI
-├── backend/
-│   ├── ai.py              # OpenAI GPT-5 integration
-│   ├── astrology.py       # Chart calculations
-│   ├── chart_renderer.py  # North Indian chart SVG
-│   ├── dasha_system.py    # Vimshottari Dasha
-│   ├── shadbala.py        # Planetary strength
-│   └── kp_significators.py # KP system
-├── tests/                 # pytest test suite
-└── requirements.txt
-```
-
-## 🔧 Tech Stack
-- **Frontend**: Gradio 6.3
-- **AI**: OpenAI GPT-5 (Responses API)
-- **Astrology**: Swiss Ephemeris, Custom calculations
-- **Charts**: Matplotlib, SVG rendering
-
-## 📄 License
-MIT License
-
-## 🙏 Credits
-Built with ❤️ by [Abhishek Ahirvar](https://github.com/AbhishekAhirvar)
+Start with `backend/astrology.py` for chart generation, `backend/guru.py` for local lookups and topic selection, and `backend/ai.py` for request construction and answer limits.

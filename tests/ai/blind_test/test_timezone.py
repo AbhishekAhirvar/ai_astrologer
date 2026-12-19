@@ -80,7 +80,9 @@ def test_timezone_handling():
             )
             
             # Check metadata
-            chart_dict = chart.model_dump() if hasattr(chart, 'model_dump') else chart.dict()
+            assert chart.error is None, chart.error
+            chart_dict = chart.model_dump()["planets"]
+            assert {"sun", "moon", "ascendant"} <= chart_dict.keys()
             
             # Verify timezone was passed correctly
             # The backend logs should show the correct timezone
@@ -182,9 +184,10 @@ def test_timezone_handling():
     print("✅ TIMEZONE VERIFICATION COMPLETE")
     print("="*80)
     
-    return all_success
+    assert all_success, results
+    assert results[0]["sun_sign"] == results[1]["sun_sign"]
+    assert abs(results[0]["sun_degree"] - results[1]["sun_degree"]) < 1e-7
 
 
 if __name__ == "__main__":
-    success = test_timezone_handling()
-    sys.exit(0 if success else 1)
+    test_timezone_handling()
