@@ -155,3 +155,98 @@ def test_api_round_trip():
             assert model.responses.create.await_count == 1
     finally:
         app.dependency_overrides.pop(get_settings)
+
+
+@pytest.mark.parametrize("kp", [False, True])
+@pytest.mark.asyncio
+async def test_typed_followup_after_button(chart, kp):
+    history = [
+        {"role": "user", "content": [{"type": "text", "text": "What career suits me?"}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "Consider teaching."}]},
+        {"role": "user", "content": "Why?"},
+        {"role": "assistant", "content": "You enjoy explaining things."},
+    ]
+    with patch.object(ai, "get_openai_client") as factory:
+        stream = AsyncMock()
+        stream.__aiter__.return_value = [
+            SimpleNamespace(type="response.output_text.delta", delta="Explore a trial class.")
+        ]
+        create = AsyncMock(return_value=stream)
+        factory.return_value.__aenter__.return_value.responses.create = create
+        result = [chunk async for chunk in ai.get_astrology_prediction_stream(
+            chart, "How do I start?", "test", history=history, is_kp_mode=kp)]
+    assert result == ["Explore a trial class."]
+    data = json.loads(create.call_args.kwargs["input"])
+    assert data["question"] == "How do I start?"
+    assert data["facts"]["topic"] == "career"
+    assert data["history"][1]["content"] == "Consider teaching."
+    assert ("cusps" in data["facts"]) == kp
+    assert guru.suggestions("Why?", history) == guru.suggestions("career")
+
+
+def test_context_switch_and_bounded_followups(chart):
+    history = [{"role": "user", "content": "career"}, {"role": "assistant", "content": "Earlier answer."}]
+    history += [{"role": "user", "content": "Why?"}, {"role": "assistant", "content": "More detail."}] * 3
+    _, request = ai.prepare(chart, "और बताओ", False, "pro", history=history)
+    data = json.loads(request["input"])
+    assert len(data["history"]) == 4 and data["facts"]["topic"] == "career"
+    _, request = ai.prepare(chart, "What about marriage?", False, "pro", history=history)
+    assert json.loads(request["input"])["facts"]["topic"] == "marriage"
+    assert ai.prepare(chart, "Why?", False, "pro", history=[])[0] == guru.CLARIFY[0]
+
+
+def test_followup_after_local_lookup(chart):
+    history = [{"role": "user", "content": "What sign is Venus in?"},
+               {"role": "assistant", "content": chart.planets["venus"].sign}]
+    _, request = ai.prepare(chart, "What does that mean?", False, "lite", history=history)
+    assert json.loads(request["input"])["facts"]["rows"]
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_shows_partial_words_and_finalizes(chart):
+    with patch.object(ai, "get_openai_client") as factory:
+        stream = AsyncMock()
+        stream.__aiter__.return_value = [
+            SimpleNamespace(type="response.reasoning_text.delta", delta="private reasoning"),
+            *[SimpleNamespace(type="response.output_text.delta", delta=part)
+              for part in ["Con", "sider", " teach", "ing.", " What", " next? ", "word " * 100]],
+        ]
+        create = AsyncMock(return_value=stream)
+        factory.return_value.__aenter__.return_value.responses.create = create
+        replies = ai.get_astrology_prediction_stream(
+            chart, "career", "sk-or-test", bot_mode="lite", model="openrouter/free", snapshots=True)
+        assert await anext(replies) == "Con"
+        updates = [text async for text in replies]
+        assert updates[:3] == ["Consider", "Consider teach", "Consider teaching."]
+        assert updates[-1].startswith("Consider teaching. word")
+        assert "What" not in updates[-1] and len(updates[-1].split()) == 80
+        assert create.call_args.kwargs["stream"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requested", ["openai/paid", "gpt-5-nano", None])
+async def test_space_cannot_stream_a_paid_model(chart, monkeypatch, requested):
+    monkeypatch.setenv("SPACE_ID", "owner/space")
+    with patch.object(ai, "get_openai_client") as factory:
+        stream = AsyncMock()
+        stream.__aiter__.return_value = [SimpleNamespace(type="response.output_text.delta", delta="Answer.")]
+        create = AsyncMock(return_value=stream)
+        factory.return_value.__aenter__.return_value.responses.create = create
+        chunks = [s async for s in ai.get_astrology_prediction_stream(
+            chart, "career", "sk-or-test", model=requested)]
+        assert chunks == ["Answer."]
+        assert create.call_args.kwargs["model"] == "openrouter/free"
+
+
+@pytest.mark.asyncio
+async def test_space_never_uses_paid_fallback(chart, monkeypatch):
+    monkeypatch.setenv("SPACE_ID", "owner/space")
+    with patch.object(ai, "get_openai_client") as factory:
+        for key in ("", "other-provider"):
+            assert [s async for s in ai.get_astrology_prediction_stream(chart, "career", key)]
+            assert await ai.get_astrology_prediction(chart, "career", key)
+        factory.assert_not_called()
+        create = AsyncMock(return_value=SimpleNamespace(output_text="Answer."))
+        factory.return_value.__aenter__.return_value.responses.create = create
+        assert await ai.get_astrology_prediction(chart, "career", "sk-or-test") == "Answer."
+        assert create.call_args.kwargs["model"] == "openrouter/free"

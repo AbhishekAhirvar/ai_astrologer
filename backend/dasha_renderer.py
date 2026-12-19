@@ -21,15 +21,16 @@ def create_dasha_html(dasha_info: CompleteDashaInfo) -> str:
     
     # 1. Current Period Hierarchy
     html = """
-    <div style="font-family: sans-serif; padding: 10px; border: 1px solid #ddd; border-radius: 8px; background: #f9f9f9;">
-        <h3 style="color: #2c3e50;">Current Time - Vimshottari Dasha Data</h3>
-        <table style="width:100%; border-collapse: collapse; margin-bottom: 20px;">
-            <tr style="background:#ecf0f1; color:#2c3e50;">
-                <th style="padding:8px; text-align:left;">Level</th>
-                <th style="padding:8px; text-align:left;">Lord</th>
-                <th style="padding:8px; text-align:left;">End Date (Approx)</th>
-                <th style="padding:8px; text-align:left;">Balance (Years)</th>
-            </tr>
+    <div class="dasha-panel">
+        <h3>Current Time - Vimshottari Dasha Data</h3>
+        <div class="dasha-scroll">
+        <table>
+            <thead><tr>
+                <th>Level</th>
+                <th>Lord</th>
+                <th>End Date (Approx)</th>
+                <th>Balance (Years)</th>
+            </tr></thead>
     """
     
     levels = [
@@ -44,41 +45,40 @@ def create_dasha_html(dasha_info: CompleteDashaInfo) -> str:
         if p:
             end_date = jd_to_str(p.end_jd)
             bal = f"{p.duration_years:.3f}" if p.duration_years else "-"
-            extra_style = "font-weight:bold;" if label == 'Maha Dasha' else ""
             
             html += f"""
-            <tr style="border-bottom: 1px solid #eee; {extra_style}">
-                <td style="padding:8px;">{label}</td>
-                <td style="padding:8px; color: #e74c3c;">{p.lord}</td>
-                <td style="padding:8px;">{end_date}</td>
-                <td style="padding:8px;">{bal}</td>
+            <tr>
+                <td>{label}</td>
+                <td class="dasha-lord">{p.lord}</td>
+                <td>{end_date}</td>
+                <td>{bal}</td>
             </tr>
             """
             
-    html += "</table>"
+    html += "</table></div>"
     
     # 2. 120 Year Timeline Summary
     html += """
-        <h3 style="color: #2c3e50;">120-Year Cycle Overview</h3>
-        <div style="max-height: 300px; overflow-y: auto;">
-        <table style="width:100%; border-collapse: collapse;">
-            <tr style="background:#ecf0f1; color:#2c3e50;">
-                <th style="padding:5px;">Maha Dasha</th>
-                <th style="padding:5px;">Duration</th>
-                <th style="padding:5px;">Start</th>
-                <th style="padding:5px;">End</th>
-            </tr>
+        <h3>120-Year Cycle Overview</h3>
+        <div class="dasha-scroll">
+        <table>
+            <thead><tr>
+                <th>Maha Dasha</th>
+                <th>Duration</th>
+                <th>Start</th>
+                <th>End</th>
+            </tr></thead>
     """
     
     for p in dasha_info.timeline:
         s_date = jd_to_str(p.start_jd)
         e_date = jd_to_str(p.end_jd)
         html += f"""
-            <tr style="border-bottom: 1px solid #eee; font-size: 0.9em;">
-                <td style="padding:5px;"><b>{p.lord}</b></td>
-                <td style="padding:5px;">{p.duration_years:.1f} Y</td>
-                <td style="padding:5px;">{s_date}</td>
-                <td style="padding:5px;">{e_date}</td>
+            <tr>
+                <td class="dasha-lord">{p.lord}</td>
+                <td>{p.duration_years:.1f} Y</td>
+                <td>{s_date}</td>
+                <td>{e_date}</td>
             </tr>
         """
         

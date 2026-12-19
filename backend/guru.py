@@ -103,8 +103,37 @@ def get_focus_houses(topic):
     return list(HOUSES.get(topic, ()))
 
 
-def suggestions(query):
-    topic = detect_question_type(query)
+def conversation_context(query, history):
+    """Resolve the topic locally and retain only two recent exchanges for the model."""
+    topic_query = query
+    needs_topic = detect_question_type(query) == "general"
+    recent = []
+    for message in reversed(history or []):
+        if not isinstance(message, dict) or message.get("role") not in ("user", "assistant"):
+            continue
+        role = message["role"]
+        content = message.get("content")
+        if isinstance(content, list):  # Gradio 6 text blocks
+            content = " ".join(block["text"] for block in content
+                               if isinstance(block, dict) and isinstance(block.get("text"), str))
+        if not isinstance(content, str) or not content.strip():
+            continue
+        text = content.strip()[:500 if role == "user" else 1000]
+        if role == "assistant" and (text.startswith("⚠") or text in CLARIFY + MISSING):
+            continue
+        if len(recent) < 4:
+            recent.append({"role": role, "content": text})
+        if needs_topic and role == "user" and (detect_question_type(text) != "general" or lookup(text)):
+            topic_query = text
+            needs_topic = False
+        if len(recent) == 4 and not needs_topic:
+            break
+    return topic_query, recent[::-1]
+
+
+def suggestions(query, history=None):
+    topic_query, _ = conversation_context(query, history)
+    topic = detect_question_type(topic_query)
     return list(SUGGESTIONS[topic][language(query)])
 
 
@@ -140,9 +169,11 @@ def periods(chart, kp):
     return dates
 
 
-def select_facts(chart, query, kp, lite):
+def select_facts(chart, query, kp, lite, *, allow_general=False):
     topic = detect_question_type(query)
     focus = get_focus_houses(topic)
+    if not focus and allow_general:
+        focus = list(range(1, 13))
     if not focus:
         return {}
     facts = {"topic": topic, "focus": focus}

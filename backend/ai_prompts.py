@@ -27,7 +27,7 @@ MEANINGS = {
     1: "self", 2: "family and assets", 3: "effort and journeys", 4: "home and education",
     5: "learning and creativity", 6: "service and obstacles", 7: "partnership",
     9: "higher study and long journeys", 10: "profession", 11: "gains and support",
-    12: "distance and expenditure",
+    8: "change and shared resources", 12: "distance and expenditure",
 }
 
 

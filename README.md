@@ -43,7 +43,9 @@ For the API, run `python -m uvicorn fastapi_app:app --host 127.0.0.1 --port 8000
 
 ## Configuration and privacy
 
-Set `KEY` for OpenAI interpretation in the environment or Space secrets. The API also reads a local `.env`. Keep keys out of Git. Place names go to the geocoder. Interpretation requests send the question and selected chart facts to the provider. Avoid identifying details in questions.
+For Gradio, set `OPENROUTER_API_KEY` in a private local `.env` or in Hugging Face Space secrets. Auto routes to a free model. The local picker can also show paid models when explicitly enabled. On Hugging Face the server accepts only free OpenRouter models. Missing credentials still allow exact lookups and topic clarification.
+
+The separate local FastAPI service reads `KEY` for OpenAI from the environment or `.env`. Keep keys out of Git. Place names go to the geocoder. Interpretation requests send the question and selected chart facts and, for follow-ups, recent conversation context to the provider. Avoid identifying details in questions.
 
 ## Verify the backend
 

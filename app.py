@@ -4,6 +4,7 @@ import hashlib
 from backend.location import get_location_data
 from backend.astrology import generate_vedic_chart
 from backend.ai import get_astrology_prediction_stream
+from backend.openrouter_models import AUTO_CHOICE, FREE_MODEL, model_choices, space_mode
 from backend.guru import suggestions as fixed_suggestions, IST
 from backend.chart_renderer import generate_all_charts, generate_single_varga, get_chart_json
 from backend.shadbala_renderer import create_shadbala_plots
@@ -15,6 +16,9 @@ import time
 from collections import defaultdict
 from PIL import Image, ImageDraw, ImageFont
 import os
+from pathlib import Path
+from dotenv import dotenv_values
+from openai import AuthenticationError, RateLimitError, APITimeoutError
 from datetime import datetime
 
 # Table generation logic moved to backend.table_renderer
@@ -182,7 +186,86 @@ custom_css = """
 th, td {
     padding: 8px !important; 
 }
+
+#dasha-timeline .dasha-panel {
+    padding: 12px;
+    background: var(--background-fill-primary);
+    border: 1px solid var(--border-color-primary);
+    border-radius: 8px;
+}
+#dasha-timeline h3 {
+    color: var(--body-text-color);
+    margin: 0 0 10px;
+}
+#dasha-timeline .dasha-scroll {
+    overflow-x: auto;
+}
+#dasha-timeline .dasha-scroll + h3 {
+    margin-top: 22px;
+}
+#dasha-timeline table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+#dasha-timeline th, #dasha-timeline td {
+    color: var(--body-text-color);
+    background: var(--background-fill-primary);
+    border: 1px solid var(--border-color-primary);
+    text-align: left;
+    white-space: nowrap;
+}
+#dasha-timeline th {
+    background: var(--background-fill-secondary);
+    font-weight: 600;
+}
+#dasha-timeline .dasha-lord {
+    color: #b93822;
+    font-weight: 600;
+}
+.dark #dasha-timeline .dasha-lord {
+    color: #ff9985;
+}
 """
+
+def chat_error_message(error):
+    if isinstance(error, AuthenticationError):
+        return ("⚠️ OpenRouter rejected the API key (401). Create a new key at "
+                "https://openrouter.ai/settings/keys and replace OPENROUTER_API_KEY "
+                "in the local .env file. Save it and resend your question.")
+    if isinstance(error, RateLimitError):
+        return "⚠️ OpenRouter rate limit reached. Try another free model or wait for your quota to reset."
+    if isinstance(error, APITimeoutError):
+        return "⚠️ The model took too long to respond. Retry or select another model."
+    if getattr(error, "status_code", None) == 402:
+        return "⚠️ OpenRouter requires credits for this request. Check your balance or select a free model."
+    return "⚠️ Answer unavailable. Please retry."
+
+
+def update_models(include_paid, selected, refresh=False):
+    choices, available = model_choices(include_paid, refresh)
+    if not available:
+        gr.Warning("Could not load the OpenRouter catalog. Use Refresh models to retry.")
+    if selected not in dict(choices).values():
+        selected = FREE_MODEL
+    return gr.update(choices=choices, value=selected)
+
+
+def model_picker():
+    with gr.Row():
+        paid = gr.Checkbox(label="Include paid models", value=False, visible=not space_mode())
+        refresh = gr.Button("Refresh models", size="sm")
+    picker = gr.Dropdown(
+        choices=[AUTO_CHOICE], value=FREE_MODEL, filterable=True, interactive=True,
+        label="OpenRouter model",
+        info="Type a provider or model name to search. Auto picks a free model for each request.",
+    )
+    demo.load(update_models, [paid, picker], picker, api_name=False)
+    paid.input(update_models, [paid, picker], picker, api_name=False)
+    refresh.click(lambda show, current: update_models(show, current, True),
+                  [paid, picker], picker, api_name=False)
+    return picker
+
 
 with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
     
@@ -192,7 +275,7 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
     <div style='text-align: center; padding: 20px;'>
         <h1>🌟 Vedic Astrology AI</h1>
         <p>Birth Charts • Nakshatras • Divisional Charts • AI Predictions</p>
-        <p style='font-size: 12px; color: #666;'>Powered by OpenAI GPT-5.2 (2026 Responses API)</p>
+        <p style='font-size: 12px; color: #666;'>Vedic and KP astrology (2026 Responses API)</p>
     </div>
     """)
     
@@ -232,7 +315,7 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
                     shadbala_chart_img = gr.Image(label="Shadbala Bar Chart", height=500)
                     
                 with gr.Tab("⏳ Dasha Timeline"):
-                    dasha_html = gr.HTML(label="Vimshottari Dasha Analysis")
+                    dasha_html = gr.HTML(label="Vimshottari Dasha Analysis", elem_id="dasha-timeline")
                 
                 with gr.Tab("💠 Divisional Charts (Vargas)"):
                     with gr.Group():
@@ -262,12 +345,7 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
                     label="Bot Mode",
                     info="PRO: Maximum accuracy | LITE: Token-optimized | LEGACY: Classic behavior"
                 )
-                vedic_model_select = gr.Dropdown(
-                    choices=["gpt-5-nano", "gpt-5-mini"],
-                    value="gpt-5-nano",
-                    label="Model",
-                    info="Select model"
-                )
+                vedic_model_select = model_picker()
             
             with gr.Row():
                 # SIDEBAR (Left)
@@ -319,12 +397,7 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
                     label="Bot Mode",
                     info="PRO: Maximum accuracy | LITE: Token-optimized | LEGACY: Classic behavior"
                 )
-                kp_model_select = gr.Dropdown(
-                    choices=["gpt-5-nano", "gpt-5-mini"],
-                    value="gpt-5-nano",
-                    label="Model",
-                    info="Select model"
-                )
+                kp_model_select = model_picker()
             
             with gr.Row():
                 # SIDEBAR (Left)
@@ -361,7 +434,7 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
                         kp_msg = gr.Textbox(label="Ask KP Astrology", placeholder="Ask using Krishnamurti Paddhati rules...", scale=7)
 
 
-    async def handle_chat_input(user_input, history, chart_data, is_kp=False, bot_mode_ui="PRO (Accuracy)", model="gpt-5-nano"):
+    async def handle_chat_input(user_input, history, chart_data, is_kp=False, bot_mode_ui="PRO (Accuracy)", model=FREE_MODEL):
         """Unified chat entry point with streaming and memory"""
         if not chart_data:
             history.append({"role": "user", "content": user_input})
@@ -375,9 +448,11 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
             yield history, "", gr.Button(visible=False), gr.Button(visible=False), gr.Button(visible=False)
             return
         
-        api_key = os.getenv("OPENAI_API_KEY") or os.getenv("KEY")
-        if api_key:
-            api_key = api_key.strip()
+        config = dotenv_values(Path(__file__).with_name(".env"))
+        router_key = (config.get("OPENROUTER_API_KEY", os.getenv("OPENROUTER_API_KEY")) or "").strip()
+        if router_key and not router_key.startswith("sk-or-"):
+            raise gr.Error("Check OPENROUTER_API_KEY in .env")
+        api_key = router_key or (os.getenv("OPENAI_API_KEY") or os.getenv("KEY") or "").strip()
         
         # Parse bot mode from UI
         if "LITE" in bot_mode_ui:
@@ -387,28 +462,26 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
         else:  # PRO
             bot_mode = "pro"
         
-        # Setup UI
+        previous = history.copy()
         history.append({"role": "user", "content": user_input})
-        history.append({"role": "assistant", "content": ""})
+        history.append({"role": "assistant", "content": "Waiting for the model…"})
         yield history, "", gr.Button(visible=False), gr.Button(visible=False), gr.Button(visible=False)
 
         try:
             stream_gen = get_astrology_prediction_stream(
-                chart_data, user_input, api_key=api_key, is_kp_mode=is_kp,
-                bot_mode=bot_mode, model=model,
+                chart_data, user_input, api_key=api_key, is_kp_mode=is_kp, history=previous,
+                bot_mode=bot_mode, model=model or FREE_MODEL, snapshots=True,
             )
-            full_text = ""
-            async for chunk in stream_gen:
-                full_text += chunk
-                history[-1]["content"] = full_text
-                yield history, "", gr.Button(visible=False), gr.Button(visible=False), gr.Button(visible=False)
+            async for text in stream_gen:
+                history[-1]["content"] = text
+                yield history, gr.skip(), gr.skip(), gr.skip(), gr.skip()
         except Exception as e:
-            logger.error(f"Stream error: {e}")
-            history[-1]["content"] = "⚠️ Answer unavailable. Please retry."
+            logger.error("Stream error: %s", type(e).__name__)
+            history[-1]["content"] = chat_error_message(e)
             yield history, "", gr.Button(visible=False), gr.Button(visible=False), gr.Button(visible=False)
             return
 
-        suggestions = fixed_suggestions(user_input)
+        suggestions = fixed_suggestions(user_input, previous)
         yield history, "", gr.Button(value=suggestions[0], visible=True), gr.Button(value=suggestions[1], visible=True), gr.Button(value=suggestions[2], visible=True)
 
     # Wrappers
@@ -424,38 +497,38 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
     v_msg.submit(
         vedic_chat_handler,
         [v_msg, v_chatbot, chart_state, vedic_bot_mode, vedic_model_select], 
-        [v_chatbot, v_msg, v_s_btn1, v_s_btn2, v_s_btn3]
+        [v_chatbot, v_msg, v_s_btn1, v_s_btn2, v_s_btn3], show_progress="hidden"
     )
     for qb in vedic_q_btns:
         qb.click(
             vedic_chat_handler,
             [qb, v_chatbot, chart_state, vedic_bot_mode, vedic_model_select],
-            [v_chatbot, v_msg, v_s_btn1, v_s_btn2, v_s_btn3]
+            [v_chatbot, v_msg, v_s_btn1, v_s_btn2, v_s_btn3], show_progress="hidden"
         )
     for sb in [v_s_btn1, v_s_btn2, v_s_btn3]:
         sb.click(
             vedic_chat_handler,
             [sb, v_chatbot, chart_state, vedic_bot_mode, vedic_model_select],
-            [v_chatbot, v_msg, v_s_btn1, v_s_btn2, v_s_btn3]
+            [v_chatbot, v_msg, v_s_btn1, v_s_btn2, v_s_btn3], show_progress="hidden"
         )
 
     # KP EVENTS
     kp_msg.submit(
         kp_chat_handler,
         [kp_msg, kp_chatbot, chart_state, kp_bot_mode, kp_model_select], 
-        [kp_chatbot, kp_msg, kp_s_btn1, kp_s_btn2, kp_s_btn3]
+        [kp_chatbot, kp_msg, kp_s_btn1, kp_s_btn2, kp_s_btn3], show_progress="hidden"
     )
     for qb in kp_q_btns:
         qb.click(
             kp_chat_handler,
             [qb, kp_chatbot, chart_state, kp_bot_mode, kp_model_select],
-            [kp_chatbot, kp_msg, kp_s_btn1, kp_s_btn2, kp_s_btn3]
+            [kp_chatbot, kp_msg, kp_s_btn1, kp_s_btn2, kp_s_btn3], show_progress="hidden"
         )
     for sb in [kp_s_btn1, kp_s_btn2, kp_s_btn3]:
         sb.click(
             kp_chat_handler,
             [sb, kp_chatbot, chart_state, kp_bot_mode, kp_model_select],
-            [kp_chatbot, kp_msg, kp_s_btn1, kp_s_btn2, kp_s_btn3]
+            [kp_chatbot, kp_msg, kp_s_btn1, kp_s_btn2, kp_s_btn3], show_progress="hidden"
         )
     
     # Wire generate button
@@ -482,4 +555,4 @@ if __name__ == "__main__":
     REPORT_CACHE.clear()
     cleanup_old_charts(CHARTS_DIR)
     logger.info("App starting - cache cleared")
-    demo.launch(share=True, server_name="0.0.0.0", server_port=7860, css=custom_css)
+    demo.launch(share=False, server_name="0.0.0.0", server_port=7860, css=custom_css)
