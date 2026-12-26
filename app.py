@@ -59,7 +59,7 @@ def cleanup_old_charts(directory, max_age_seconds=3600):
 async def generate_report(name, gender, dob_date, dob_time, place_name):
     """Generate birth chart with all tables (Async + Cached)"""
     if not all([name, dob_date, dob_time, place_name]):
-        return "⚠️ All fields are required!", None, None, None, None, None, None, None
+        return "Enter your name, birth date, time and birthplace.", None, None, None, None, None, None, None
     
     cache_key = get_report_cache_key(name, dob_date, dob_time, place_name, gender)
     if cache_key in REPORT_CACHE:
@@ -89,18 +89,21 @@ async def generate_report(name, gender, dob_date, dob_time, place_name):
                 dob_dt = datetime.strptime(clean_date, fmt)
                 break
             except ValueError: continue
-        if not dob_dt: return "❌ Invalid Date format.", None, None, None, None, None, None, None
+        if not dob_dt: return "Enter a valid birth date, such as 1995-07-12.", None, None, None, None, None, None, None
         year, month, day = dob_dt.year, dob_dt.month, dob_dt.day
         dob_date = dob_dt.strftime("%Y-%m-%d")
 
         # Time parsing
-        time_parts = dob_time.split(":")
-        hour, minute = int(time_parts[0]), int(time_parts[1])
+        try:
+            birth_time = datetime.strptime(dob_time.strip(), "%H:%M")
+        except ValueError:
+            return ("Enter a 24-hour birth time, such as 14:30.",) + (None,) * 7
+        hour, minute = birth_time.hour, birth_time.minute
         
         # Async Location Lookup
         loc_data = await get_location_data(place_name)
         if not loc_data:
-            return f"❌ Location '{place_name}' not found.", None, None, None, None, None, None, None
+            return f"Could not find '{place_name}'. Try the city and country.", None, None, None, None, None, None, None
         lat, lon, address = loc_data
 
         # Blocking chart gen in thread (Enable All Features)
@@ -138,7 +141,9 @@ async def generate_report(name, gender, dob_date, dob_time, place_name):
             metadata = chart.get('_metadata', {})
             name_val = metadata.get('name', 'User')
 
-        summary_text = f"## 🌟 Birth Chart: {name_val}\n**👤 Gender:** {gender}\n**📍 Location:** {address}\n**📅 Date/Time:** {dob_date} at {dob_time}\n---\n### 🌙 MOON NAKSHATRA\n**Nakshatra:** {getattr(moon_naks, 'nakshatra', 'N/A')}\n**Lord:** {getattr(moon_naks, 'lord', 'N/A')}"
+        summary_text = (f"### {name_val}’s chart\n{address} · {dob_date} · {dob_time} IST\n\n"
+                        f"**Moon nakshatra** {getattr(moon_naks, 'nakshatra', 'N/A')}  \n"
+                        f"**Ruling planet** {getattr(moon_naks, 'lord', 'N/A')}")
         
         d1_img = chart_images.get('D1')
         
@@ -181,52 +186,10 @@ def update_varga_display(chart_data, varga_type):
 
 
 
-# Custom CSS for proper textbox rendering
-custom_css = """
-th, td {
-    padding: 8px !important; 
-}
+FRONTEND = Path(__file__).with_name("frontend")
+custom_css = (FRONTEND / "workspace.css").read_text()
+chart_preview = (FRONTEND / "chart-preview.html").read_text()
 
-#dasha-timeline .dasha-panel {
-    padding: 12px;
-    background: var(--background-fill-primary);
-    border: 1px solid var(--border-color-primary);
-    border-radius: 8px;
-}
-#dasha-timeline h3 {
-    color: var(--body-text-color);
-    margin: 0 0 10px;
-}
-#dasha-timeline .dasha-scroll {
-    overflow-x: auto;
-}
-#dasha-timeline .dasha-scroll + h3 {
-    margin-top: 22px;
-}
-#dasha-timeline table {
-    width: 100%;
-    border-collapse: collapse;
-    font-variant-numeric: tabular-nums;
-}
-#dasha-timeline th, #dasha-timeline td {
-    color: var(--body-text-color);
-    background: var(--background-fill-primary);
-    border: 1px solid var(--border-color-primary);
-    text-align: left;
-    white-space: nowrap;
-}
-#dasha-timeline th {
-    background: var(--background-fill-secondary);
-    font-weight: 600;
-}
-#dasha-timeline .dasha-lord {
-    color: #b93822;
-    font-weight: 600;
-}
-.dark #dasha-timeline .dasha-lord {
-    color: #ff9985;
-}
-"""
 
 def chat_error_message(error):
     if isinstance(error, AuthenticationError):
@@ -267,172 +230,81 @@ def model_picker():
     return picker
 
 
-with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
-    
+VARGAS = [
+    "D1 Rasi", "Moon Chart", "Sun Chart", "Arudha Lagna",
+    "D2 Hora", "D3 Drekkana", "D4 Chaturthamsa",
+    "D5 Panchamsa", "D6 Shashtamsa", "D7 Saptamsa", "D8 Ashtamsa",
+    "D9 Navamsa", "D10 Dasamsa", "D11 Rudramsa", "D12 Dwadasamsa",
+    "D16 Shodasamsa", "D20 Vimsamsa", "D24 Siddhamsa",
+    "D27 Nakshatramsa", "D30 Trimsamsa", "D40 Khavedamsa",
+    "D45 Akshavedamsa", "D60 Shashtyamsa"
+]
+
+
+def reading_workspace(title, description, questions):
+    gr.Markdown(f"## {title}\n{description}", elem_classes="section-title")
+    with gr.Row(elem_classes="reading-layout"):
+        with gr.Column(scale=2, min_width=265):
+            gr.Markdown("### Suggested questions")
+            buttons = [gr.Button(q, size="sm", elem_classes="topic-button") for q in questions]
+            with gr.Accordion("Reading settings", open=False):
+                mode = gr.Radio(
+                    choices=[("Detailed", "PRO (Accuracy)"), ("Brief", "LITE (Tokens)"), ("Classic", "LEGACY (Classic)")],
+                    value="PRO (Accuracy)", label="Response style",
+                )
+                model = model_picker()
+        with gr.Column(scale=5, min_width=280):
+            chat = gr.Chatbot(label=title, height=380, placeholder="Generate your birth chart, then ask a question about it.")
+            message = gr.Textbox(label="Your question", placeholder="Ask about your chart…", submit_btn=True)
+            followups = [gr.Button("", visible=False, size="sm") for _ in range(3)]
+    return mode, model, buttons, chat, message, followups
+
+
+with gr.Blocks(title="AI Astrologer", fill_height=False) as demo:
     chart_state = gr.State(None)
-    
-    gr.HTML("""
-    <div style='text-align: center; padding: 20px;'>
-        <h1>🌟 Vedic Astrology AI</h1>
-        <p>Birth Charts • Nakshatras • Divisional Charts • AI Predictions</p>
-        <p style='font-size: 12px; color: #666;'>Vedic and KP astrology (2026 Responses API)</p>
-    </div>
-    """)
-    
-    with gr.Tabs():
-        
-        # TAB 1: Chart Generator
-        with gr.Tab("📊 Birth Chart Generator"):
-            gr.Markdown("### Enter Birth Details")
-            
-            with gr.Group():
-                with gr.Row():
-                    name = gr.Textbox(label="Name", placeholder="John Doe", scale=2)
-                    gender = gr.Radio(["Male", "Female", "Other"], label="Gender", value="Male", scale=1)
-                
-                with gr.Row():
-                    dob_date = gr.Textbox(label="Birth Date", placeholder="YYYY-MM-DD", value=datetime.now().strftime("%Y-%m-%d"))
-                    dob_time = gr.Textbox(label="Birth Time", placeholder="HH:MM", value=datetime.now().strftime("%H:%M"))
-                
-                place_name = gr.Textbox(label="Birth Place", placeholder="New Delhi, India", value="New Delhi")
-            
-            generate_btn = gr.Button("🔮 Generate Chart", variant="primary", size="lg")
-            
-            chart_summary = gr.Markdown()
-            
-            # Charts in TABS
-            with gr.Tabs():
-                with gr.Tab("📋 Planetary Positions"):
-                    planetary_table_img = gr.Image(label="Planetary Positions Table", height=450)
-                
-                with gr.Tab("🌙 Nakshatra Analysis"):
-                    nakshatra_detailed_img = gr.Image(label="Detailed Nakshatra Analysis", height=500)
-                
-                with gr.Tab("🎯 D1 - Rasi Chart"):
-                    d1_chart = gr.Image(label="D1 Birth Chart", height=500)
-                
-                with gr.Tab("💪 Shadbala Strength"):
-                    shadbala_chart_img = gr.Image(label="Shadbala Bar Chart", height=500)
-                    
-                with gr.Tab("⏳ Dasha Timeline"):
-                    dasha_html = gr.HTML(label="Vimshottari Dasha Analysis", elem_id="dasha-timeline")
-                
-                with gr.Tab("💠 Divisional Charts (Vargas)"):
-                    with gr.Group():
-                        varga_select = gr.Dropdown(
-                            label="Select Varga Chart",
-                            choices=[
-                                "D1 Rasi", "Moon Chart", "Sun Chart", "Arudha Lagna",
-                                "D2 Hora", "D3 Drekkana", "D4 Chaturthamsa", 
-                                "D5 Panchamsa", "D6 Shashtamsa", "D7 Saptamsa", "D8 Ashtamsa",
-                                "D9 Navamsa", "D10 Dasamsa", "D11 Rudramsa", "D12 Dwadasamsa",
-                                "D16 Shodasamsa", "D20 Vimsamsa", "D24 Siddhamsa", 
-                                "D27 Nakshatramsa", "D30 Trimsamsa", "D40 Khavedamsa", 
-                                "D45 Akshavedamsa", "D60 Shashtyamsa"
-                            ],
-                            value="D9 Navamsa"
-                        )
-                    varga_chart_img = gr.Image(label="Varga Chart", height=500)
-        
-        # TAB 2: Vedic AI Chat
-        with gr.Tab("🕉️ Vedic AI Chat"):
-            # Bot Mode Selector
-            gr.Markdown("### 🤖 AI Mode Selection")
-            with gr.Group():
-                vedic_bot_mode = gr.Radio(
-                    choices=["PRO (Accuracy)", "LITE (Tokens)", "LEGACY (Classic)"],
-                    value="PRO (Accuracy)",
-                    label="Bot Mode",
-                    info="PRO: Maximum accuracy | LITE: Token-optimized | LEGACY: Classic behavior"
-                )
-                vedic_model_select = model_picker()
-            
-            with gr.Row():
-                # SIDEBAR (Left)
-                with gr.Column(scale=1):
-                    gr.Markdown("### ❓ Vedic Quick Questions")
-                    vedic_examples = [
-                        "💡 Will higher education help me?",
-                        "🎉 Will party lifestyle help me?",
-                        "🧭 Friends or family: who helps me?",
-                        "💍 Will marriage bring me happiness?",
-                        "🧘‍ Will monk life benefit me?",
-                        "✈️ Can travel improve my life?",
-                        "📈 Will I succeed in stock trading?",
-                        "⭐ Will I become famous?",
-                        "💰 Will I become a millionaire?",
-                        "👤 Describe my future spouse?",
-                        "👨‍👧 Relationship with my father?",
-                        "🎟️ Can I win the lottery?",
-                        "🔍 Special yogas in my chart?",
-                        "💼 Best career path for me?",
-                        "🌏 Will I get foreign education?"
-                    ]
-                    
-                    vedic_q_btns = []
-                    for ex in vedic_examples:
-                        vedic_q_btns.append(gr.Button(ex, variant="ghost", size="sm"))
-
-                # MAIN CHAT (Right)
-                with gr.Column(scale=3):
-                    gr.Markdown("### 🕉️ Expert Vedic Astrologer")
-                    v_chatbot = gr.Chatbot(label="Vedic Astrology Chat", height=500)
-                    
-                    with gr.Column() as v_suggestion_row:
-                        v_s_btn1 = gr.Button("", visible=False, size="sm")
-                        v_s_btn2 = gr.Button("", visible=False, size="sm")
-                        v_s_btn3 = gr.Button("", visible=False, size="sm")
-                    
-                    with gr.Group():
-                        v_msg = gr.Textbox(label="Ask Vedic Astrology", placeholder="Ask any question about your life...", scale=7)
-
-        # TAB 3: KP AI Chat
-        with gr.Tab("🧭 KP AI Chat"):
-            # Bot Mode Selector
-            gr.Markdown("### 🤖 AI Mode Selection")
-            with gr.Group():
-                kp_bot_mode = gr.Radio(
-                    choices=["PRO (Accuracy)", "LITE (Tokens)", "LEGACY (Classic)"],
-                    value="PRO (Accuracy)",
-                    label="Bot Mode",
-                    info="PRO: Maximum accuracy | LITE: Token-optimized | LEGACY: Classic behavior"
-                )
-                kp_model_select = model_picker()
-            
-            with gr.Row():
-                # SIDEBAR (Left)
-                with gr.Column(scale=1):
-                    gr.Markdown("### 🔭 KP Quick Questions")
-                    kp_examples = [
-                        "🎯 Who is the sub-lord of my 10th house?",
-                        "💼 Which planets are significators for my career?",
-                        "🌟 What are my ruling planets right now?",
-                        "💍 KP analysis: When will I get married?",
-                        "📈 Which house cusp signifies business success?",
-                        "🌏 Will I travel abroad according to KP?",
-                        "🏦 Financial significators in my chart?",
-                        "🛡️ My strongest house significator?",
-                        "🔍 Sub-lord of my 7th house (Marriage)?",
-                        "📉 Career obstacles in KP chart?"
-                    ]
-                    
-                    kp_q_btns = []
-                    for ex in kp_examples:
-                        kp_q_btns.append(gr.Button(ex, variant="ghost", size="sm"))
-
-                # MAIN CHAT (Right)
-                with gr.Column(scale=3):
-                    gr.Markdown("### 🔭 Expert KP Astrologer")
-                    kp_chatbot = gr.Chatbot(label="KP Astrology Chat", height=500)
-                    
-                    with gr.Column() as kp_suggestion_row:
-                        kp_s_btn1 = gr.Button("", visible=False, size="sm")
-                        kp_s_btn2 = gr.Button("", visible=False, size="sm")
-                        kp_s_btn3 = gr.Button("", visible=False, size="sm")
-                    
-                    with gr.Group():
-                        kp_msg = gr.Textbox(label="Ask KP Astrology", placeholder="Ask using Krishnamurti Paddhati rules...", scale=7)
-
+    gr.HTML('<header class="masthead"><span class="brand-mark" aria-hidden="true"></span>'
+            '<h1>AI Astrologer</h1></header>')
+    with gr.Tabs(elem_id="workspace-tabs"):
+        with gr.Tab("Birth chart"):
+            gr.Markdown("## Birth chart\nMap your planetary positions and explore the periods of your life.", elem_classes="section-title")
+            with gr.Row(elem_classes="chart-layout"):
+                with gr.Column(min_width=270, scale=3, elem_classes="birth-form"):
+                    gr.Markdown("### Birth details")
+                    name = gr.Textbox(label="Name", placeholder="Enter your name")
+                    gender = gr.Radio(["Male", "Female", "Other"], label="Gender", value="Male")
+                    with gr.Row():
+                        dob_date = gr.Textbox(label="Birth date", placeholder="YYYY-MM-DD", min_width=120)
+                        dob_time = gr.Textbox(label="Birth time (IST)", placeholder="HH:MM · 24-hour", min_width=120)
+                    place_name = gr.Textbox(label="Birthplace", placeholder="City, country")
+                    generate_btn = gr.Button("Generate birth chart", variant="primary", elem_id="generate-chart")
+                    chart_summary = gr.Markdown()
+                with gr.Column(min_width=290, scale=5):
+                    preview = gr.HTML(chart_preview)
+                    with gr.Column(visible=False) as report:
+                        with gr.Tabs():
+                            with gr.Tab("Rasi"):
+                                d1_chart = gr.Image(label="D1 birth chart", interactive=False)
+                            with gr.Tab("Planets"):
+                                planetary_table_img = gr.Image(label="Planetary positions", interactive=False)
+                            with gr.Tab("Nakshatras"):
+                                nakshatra_detailed_img = gr.Image(label="Nakshatra analysis", interactive=False)
+                            with gr.Tab("Strength"):
+                                shadbala_chart_img = gr.Image(label="Shadbala strength", interactive=False)
+                            with gr.Tab("Dasha timeline"):
+                                dasha_html = gr.HTML(elem_id="dasha-timeline")
+                            with gr.Tab("Divisions"):
+                                varga_select = gr.Dropdown(label="Divisional chart", choices=VARGAS, value="D9 Navamsa")
+                                varga_chart_img = gr.Image(label="Varga chart", interactive=False)
+        with gr.Tab("Vedic reading"):
+            vedic_bot_mode, vedic_model_select, vedic_q_btns, v_chatbot, v_msg, (v_s_btn1, v_s_btn2, v_s_btn3) = reading_workspace(
+                "Vedic reading", "Explore your houses, planets and dashas through the Parashara tradition.",
+                ["Which career paths suit me?", "What does my chart suggest about marriage?",
+                 "Could I study abroad?", "How does my chart describe my finances?"])
+        with gr.Tab("KP reading"):
+            kp_bot_mode, kp_model_select, kp_q_btns, kp_chatbot, kp_msg, (kp_s_btn1, kp_s_btn2, kp_s_btn3) = reading_workspace(
+                "KP reading", "Explore cusp sub-lords and significators through Krishnamurti Paddhati.",
+                ["Who is the sub-lord of my 10th house?", "Which planets signify my career?",
+                 "What does my seventh house suggest about marriage?", "What indicates foreign travel?"])
 
     async def handle_chat_input(user_input, history, chart_data, is_kp=False, bot_mode_ui="PRO (Accuracy)", model=FREE_MODEL):
         """Unified chat entry point with streaming and memory"""
@@ -537,6 +409,9 @@ with gr.Blocks(title="Vedic Astrology AI", fill_height=False) as demo:
         [name, gender, dob_date, dob_time, place_name],
         [chart_summary, planetary_table_img, nakshatra_detailed_img, d1_chart, chart_state, varga_chart_img, shadbala_chart_img, dasha_html],
         show_progress="minimal"
+    ).then(
+        lambda chart: (gr.update(visible=not bool(chart)), gr.update(visible=bool(chart)), "D9 Navamsa"),
+        inputs=[chart_state], outputs=[preview, report, varga_select],
     ).then(
         lambda: ([], [], *(gr.Button("", visible=False) for _ in range(6))),
         outputs=[v_chatbot, kp_chatbot, v_s_btn1, v_s_btn2, v_s_btn3, kp_s_btn1, kp_s_btn2, kp_s_btn3],

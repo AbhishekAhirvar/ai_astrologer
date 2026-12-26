@@ -14,7 +14,7 @@ pinned: false
 
 [Open the Astrologer Space](https://huggingface.co/spaces/abhishekahirvar/ai_astrologer)
 
-Generate a birth chart, select Parashara or KP, then ask a focused question in English, Hindi or Hinglish. Python calculates both charts. The Guru interprets selected facts from the chosen system. Treat readings as traditional interpretations, especially for health and financial questions.
+Open **Birth chart**, enter the birth date, time in IST and birthplace, then select **Generate birth chart**. Explore the Rasi chart, planets, nakshatras, strength, dasha timeline and divisions in the report. Open **Vedic reading** or **KP reading** to ask a focused question in English, Hindi or Hinglish. **Reading settings** contains the model picker and response style. Python calculates both charts. The Guru interprets selected facts from the chosen system. Treat readings as traditional interpretations, especially for health and financial questions.
 
 | Try this | Expected behavior |
 | --- | --- |
