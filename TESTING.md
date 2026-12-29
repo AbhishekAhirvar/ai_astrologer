@@ -1,57 +1,28 @@
-# Testing Guide
+# Testing
 
-This project maintains a structured testing environment to ensure reliability across backend logic, AI integration, and chart calculations.
+Use Python 3.12, the same version configured for the Space and GitHub Actions.
 
-## Test Directory Structure
-
-The `tests/` directory is organized into the following subdirectories:
-
-- **`tests/backend/`**: Contains core unit tests for astrology logic, chart rendering, and API endpoints.
-  - `test_astrology_validation.py`: Verifies input validation (dates, locations).
-  - `test_north_indian_chart.py`: Tests the North Indian chart rendering logic and Chara Karaka calculations.
-  - `test_varga_calculations.py`: Validates divisional chart (Varga) math.
-  - `test_backend.py`: General integration tests.
-  - `test_al_logic.py`: Logic checks for Arudha Lagna specific cases.
-
-- **`tests/ai/`**: Contains tests for the AI prediction engine.
-  - `test_ai.py`: Tests parsing of AI responses and logic flow.
-
-- **`tests/tools/`**: Contains manual verification scripts causing side-effects (e.g., generating images, printing tables).
-  - `verify_calculations.py`: Prints detailed planetary tables to stdout for manual checking.
-  - `verify_render.py`: Generates chart images in `test_outputs/` or `generated_charts/` for visual inspection.
-
-## How to Run Tests
-
-### 1. Run All Automated Tests
-To run all automated unit tests using `pytest` (recommended):
 ```bash
-python3 -m pytest tests
+python -m pip install -r requirements-dev.txt
+python -m pip check
+MPLBACKEND=Agg GRADIO_ANALYTICS_ENABLED=False python -m pytest -q -ra tests
 ```
 
-### 2. Run Backend Tests Only
+The offline suite exercises chart calculations, compact Guru payloads and follow-ups, FastAPI routes, and the Gradio report callback. The report test substitutes only the location lookup. Swiss Ephemeris and image rendering run on a sample chart with the same name and two different birth dates. This catches reports that overwrite one another and cached files that disappear before a browser reads them.
+
+## Separate service checks
+
+Run this separately to check the live geocoder. This sends the test lookup for New Delhi to the configured geocoding service.
+
 ```bash
-python3 -m pytest tests/backend
+LIVE_GEOCODING=1 python -m pytest -q tests/backend/test_backend.py::test_backend_integration
 ```
 
-### 3. Run AI Tests
-```bash
-python3 tests/ai/test_ai.py
-```
+Provider experiments and the optional VedAstro example run separately from the offline suite. Some experiments compare prompts or produce output files and depend on credentials. The offline tests use provider mocks to validate application behavior. They do not establish interpretation accuracy or live model availability.
 
-### 4. Run Verification Tools
-These scripts output data or files for manual inspection.
+## Demo
 
-**Verify Calculations (Prints Table):**
-```bash
-python3 tests/tools/verify_calculations.py
-```
-
-**Verify Rendering (Generates Images):**
-```bash
-python3 tests/tools/verify_render.py
-```
-
-## Adding New Tests
-- **Logic Tests**: Add to `tests/backend/` prefixing the filename with `test_`.
-- **AI Tests**: Add to `tests/ai/`.
-- **Manual Tools**: Add to `tests/tools/`.
+- In Gradio, use a sample name and birth date, enter a 24-hour time in IST, and look up New Delhi. The place lookup requires network access.
+- Open KP reading and ask “10th cusp sub-lord?” The answer comes from the computed chart and works without a model key.
+- Ask a focused interpretation question only if the configured provider is available.
+- Open a second chart and return to the first report in a separate browser session. The first chart’s images remain available until their artifacts expire.

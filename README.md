@@ -45,16 +45,15 @@ For the API, run `python -m uvicorn fastapi_app:app --host 127.0.0.1 --port 8000
 
 For Gradio, set `OPENROUTER_API_KEY` in a private local `.env` or in Hugging Face Space secrets. Auto routes to a free model. The local picker can also show paid models when explicitly enabled. On Hugging Face the server accepts only free OpenRouter models. Missing credentials still allow exact lookups and topic clarification.
 
-The separate local FastAPI service reads `KEY` for OpenAI from the environment or `.env`. Keep keys out of Git. Place names go to the geocoder. Interpretation requests send the question and selected chart facts and, for follow-ups, recent conversation context to the provider. Avoid identifying details in questions.
+The separate local FastAPI service reads `KEY` for OpenAI from the environment or `.env`. Keep keys out of Git. Place names go to the geocoder. Interpretation requests send the question and selected chart facts and, for follow-ups, recent conversation context to the provider. Avoid identifying details in questions. The app stores report images on the server and removes them on a later request or restart once they are more than an hour old.
 
-## Verify the backend
+## Verify the app
 
 ```sh
-python -m pip install 'pytest>=8,<9' pytest-asyncio
-python -m pytest -q tests
-LIVE_GEOCODING=1 python -m pytest -q tests/backend/test_backend.py
+python -m pip install -r requirements-dev.txt
+python -m pytest -q -ra tests
 ```
 
-Run with provider credentials unset for offline checks. The last command explicitly checks New Delhi against the live geocoder. Optional provider and VedAstro integrations require their own dependencies or credentials.
+GitHub Actions runs the same offline suite on Python 3.12. See the [testing guide](TESTING.md) for service checks and a short demo.
 
 Start with `backend/astrology.py` for chart generation, `backend/guru.py` for local lookups and topic selection, and `backend/ai.py` for request construction and answer limits.

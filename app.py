@@ -1,3 +1,8 @@
+import matplotlib
+
+# The web server renders static charts in request workers.
+matplotlib.use("Agg")
+
 import gradio as gr
 import asyncio
 import hashlib
@@ -16,6 +21,8 @@ import time
 from collections import defaultdict
 from PIL import Image, ImageDraw, ImageFont
 import os
+import shutil
+from tempfile import mkdtemp
 from pathlib import Path
 from dotenv import dotenv_values
 from openai import AuthenticationError, RateLimitError, APITimeoutError
@@ -27,6 +34,7 @@ user_requests = defaultdict(list)
 MAX_REQUESTS_PER_MINUTE = 10
 CHARTS_DIR = "./generated_charts"
 REPORT_CACHE = {}
+MAX_CACHED_REPORTS = 128
 
 def get_report_cache_key(name, dob, tob, place, gender):
     key = (name, dob, tob, place, gender, datetime.now(IST).date())
@@ -41,44 +49,51 @@ def check_rate_limit(identifier="default"):
     return True
 
 def cleanup_old_charts(directory, max_age_seconds=3600):
-    """Delete files in directory older than max_age_seconds or just clear it"""
-    if not os.path.exists(directory):
+    """Remove expired report artifacts while keeping recently generated images available."""
+    root = Path(directory)
+    if not root.is_dir():
         return
-    
-    now = time.time()
-    for filename in os.listdir(directory):
-        file_path = os.path.join(directory, filename)
+
+    cutoff = time.time() - max_age_seconds
+    for path in root.iterdir():
         try:
-            if os.path.isfile(file_path):
-                # For now, let's just clear everything to be sure "purana delete ho jaye"
-                # If you want to keep files for a while, use: if now - os.path.getmtime(file_path) > max_age_seconds:
-                os.remove(file_path)
-        except Exception as e:
-            logger.error(f"Error deleting {file_path}: {e}")
+            if path.is_symlink() or path.stat().st_mtime >= cutoff:
+                continue
+            if path.is_dir() and path.name.startswith("report-"):
+                shutil.rmtree(path)
+            elif path.is_file() and path.suffix == ".png":
+                path.unlink()
+        except FileNotFoundError:
+            # Another report request may already have removed the artifact.
+            continue
+        except OSError:
+            logger.warning("Could not remove an expired chart artifact", exc_info=True)
+
+
+def report_images_exist(result):
+    # Planet and nakshatra tables plus D1 and D9 are required. Shadbala is optional.
+    required_images = (result[1], result[2], result[3], result[5])
+    if result[6]:
+        required_images += (result[6],)
+    return all(path and Path(path).is_file() for path in required_images)
+
 
 async def generate_report(name, gender, dob_date, dob_time, place_name):
     """Generate birth chart with all tables (Async + Cached)"""
     if not all([name, dob_date, dob_time, place_name]):
         return "Enter your name, birth date, time and birthplace.", None, None, None, None, None, None, None
     
+    cleanup_old_charts(CHARTS_DIR)
     cache_key = get_report_cache_key(name, dob_date, dob_time, place_name, gender)
-    if cache_key in REPORT_CACHE:
-        # Validate cache: check if file paths still exist (important for HF Spaces)
-        cached_result = REPORT_CACHE[cache_key]
-        # cached_result = (summary_text, table_path, nak_table_path, d1_img, chart, d9_img, shadbala_img, dasha_html_content)
-        files_to_check = [cached_result[1], cached_result[2], cached_result[3], cached_result[5], cached_result[6]]
-        files_exist = all(f and os.path.exists(f) for f in files_to_check if f)
-        
-        if files_exist:
+    cached_report = REPORT_CACHE.get(cache_key)
+    if cached_report is not None:
+        if report_images_exist(cached_report):
             logger.info("Serving cached report")
-            return cached_result
-        else:
-            logger.warning("Cached files no longer exist")
-            del REPORT_CACHE[cache_key]  # Remove stale cache
+            return cached_report
+        del REPORT_CACHE[cache_key]
 
     logger.info("Generating chart report")
-    cleanup_old_charts(CHARTS_DIR)
-
+    report_dir = None
     try:
         # Date parsing logic (kept same as before but inside async)
         dob_dt = None
@@ -116,18 +131,19 @@ async def generate_report(name, gender, dob_date, dob_time, place_name):
             raise ValueError("Chart calculation failed")
         chart.metadata.gender = gender
         
-        # Blocking chart rendering
-        chart_images = await asyncio.to_thread(generate_all_charts, chart, person_name=name, output_dir=CHARTS_DIR)
-        
-        timestamp = int(time.time())
-        table_path = os.path.join(CHARTS_DIR, f"{name}_planetary_table_{timestamp}.png")
-        nak_table_path = os.path.join(CHARTS_DIR, f"{name}_nakshatra_detailed_{timestamp}.png")
-        
+        # Give each report its own artifact directory, including reports for the same name.
+        Path(CHARTS_DIR).mkdir(parents=True, exist_ok=True)
+        report_dir = mkdtemp(prefix="report-", dir=CHARTS_DIR)
+        chart_images = await asyncio.to_thread(
+            generate_all_charts, chart, person_name=name, output_dir=report_dir
+        )
+        table_path = os.path.join(report_dir, "planetary_table.png")
+        nak_table_path = os.path.join(report_dir, "nakshatra_table.png")
         await asyncio.to_thread(create_planetary_table_image, chart, table_path)
         await asyncio.to_thread(create_detailed_nakshatra_table, chart, nak_table_path)
 
         # Both the report and chat consume the same precomputed values.
-        shadbala_img, _ = await asyncio.to_thread(create_shadbala_plots, chart, CHARTS_DIR)
+        shadbala_img, _ = await asyncio.to_thread(create_shadbala_plots, chart, report_dir)
         dasha_html_content = await asyncio.to_thread(create_dasha_html, chart.complete_dasha)
 
         # Summary Text
@@ -145,19 +161,23 @@ async def generate_report(name, gender, dob_date, dob_time, place_name):
                         f"**Moon nakshatra** {getattr(moon_naks, 'nakshatra', 'N/A')}  \n"
                         f"**Ruling planet** {getattr(moon_naks, 'lord', 'N/A')}")
         
-        d1_img = chart_images.get('D1')
-        
-        # Pre-generate D9 for faster initial display
-        chart_json = get_chart_json(chart)
-        d9_img = await asyncio.to_thread(generate_single_varga, chart_json, "D9", person_name=name_val, output_dir=CHARTS_DIR)
-        
-        result = (summary_text, table_path, nak_table_path, d1_img, chart, d9_img, shadbala_img, dasha_html_content)
+        result = (
+            summary_text, table_path, nak_table_path, chart_images.get("D1"),
+            chart, chart_images.get("D9"), shadbala_img, dasha_html_content,
+        )
+        if not report_images_exist(result):
+            raise OSError("The chart report is missing required images")
         REPORT_CACHE[cache_key] = result
+        while len(REPORT_CACHE) > MAX_CACHED_REPORTS:
+            del REPORT_CACHE[next(iter(REPORT_CACHE))]
         return result
 
-    except Exception as e:
-        logger.exception(f"Error in generate_report: {e}")
-        return f"⚠️ Error: {str(e)}", None, None, None, None, None, None, None
+    except Exception:
+        if report_dir is not None:
+            shutil.rmtree(report_dir, ignore_errors=True)
+        logger.exception("Chart report generation failed")
+        return ("Could not generate the chart report. Please try again.",) + (None,) * 7
+
 
 def update_varga_display(chart_data, varga_type):
     """Update varga chart image based on dropdown selection"""

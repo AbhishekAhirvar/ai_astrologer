@@ -60,7 +60,7 @@ def create_planetary_table_image(chart: Union[Dict, Any], output_path: str) -> s
             # Dict access
             planet_data = chart.get(planet_key, {})
             # If chart.get returned a model (unlikely if chart is dict, but possible in hybrid)
-            if hasattr(planet_data, 'dict'): planet_data = planet_data.dict()
+            if hasattr(planet_data, 'model_dump'): planet_data = planet_data.model_dump()
         else:
             # Model access (ChartResponse has .planets dict)
             # Or if chart is the planets dict itself
@@ -69,7 +69,7 @@ def create_planetary_table_image(chart: Union[Dict, Any], output_path: str) -> s
             else:
                 planet_data = chart.get(planet_key, {})
             
-            if hasattr(planet_data, 'dict'): planet_data = planet_data.dict()
+            if hasattr(planet_data, 'model_dump'): planet_data = planet_data.model_dump()
 
         nakshatra_data = planet_data.get('nakshatra', {})
         if hasattr(nakshatra_data, 'dict'): nakshatra_data = nakshatra_data.dict()
@@ -146,7 +146,7 @@ def create_detailed_nakshatra_table(chart: Union[Dict, Any], output_path: str) -
         # Access logic compatible with dict and Pydantic
         if isinstance(chart, dict):
             planet_data = chart.get(key, {})
-            if hasattr(planet_data, 'dict'): planet_data = planet_data.dict()
+            if hasattr(planet_data, 'model_dump'): planet_data = planet_data.model_dump()
             
             # Navamsa access
             d9_chart = chart.get('d9_chart', {})
@@ -154,7 +154,7 @@ def create_detailed_nakshatra_table(chart: Union[Dict, Any], output_path: str) -
                 d9_data = d9_chart.get(key, {})
             else:
                 d9_data = {}
-            if hasattr(d9_data, 'dict'): d9_data = d9_data.dict()
+            if hasattr(d9_data, 'model_dump'): d9_data = d9_data.model_dump()
 
         else:
             # Model access
@@ -162,7 +162,7 @@ def create_detailed_nakshatra_table(chart: Union[Dict, Any], output_path: str) -
                 planet_data = getattr(chart.planets, 'get', lambda k,d: d)(key, {})
             else:
                 planet_data = chart.get(key, {})
-            if hasattr(planet_data, 'dict'): planet_data = planet_data.dict()
+            if hasattr(planet_data, 'model_dump'): planet_data = planet_data.model_dump()
             
             # Navamsa attached to chart response
             if hasattr(chart, 'vargas'):
@@ -170,7 +170,7 @@ def create_detailed_nakshatra_table(chart: Union[Dict, Any], output_path: str) -
                 d9_data = d9_chart.get(key, {}) if d9_chart else {}
             else:
                 d9_data = {}
-            if hasattr(d9_data, 'dict'): d9_data = d9_data.dict()
+            if hasattr(d9_data, 'model_dump'): d9_data = d9_data.model_dump()
             
         if not planet_data: continue
 

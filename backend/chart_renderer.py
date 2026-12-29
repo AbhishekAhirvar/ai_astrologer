@@ -1,7 +1,6 @@
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 from matplotlib.patches import Rectangle
-from functools import lru_cache
 import numpy as np
 import os
 import json
@@ -607,14 +606,13 @@ class NakshatraTable:
         return output_path
 
 
-@lru_cache(maxsize=256)
 def generate_single_varga(chart_json: str, chart_type: str, person_name: str = '', output_dir: str = './generated_charts'):
     """Generate a single divisional chart on demand with stable filenames."""
     os.makedirs(output_dir, exist_ok=True)
     
     # Create a stable identifier based on chart data
     data_hash = hashlib.md5(f"{chart_json}{chart_type}{person_name}".encode()).hexdigest()
-    output_path = f"{output_dir}/{person_name}_{chart_type}_{data_hash}.png"
+    output_path = os.path.join(output_dir, f"varga_{data_hash}.png")
     
     # If file exists, return it instead of re-rendering
     if os.path.exists(output_path):
@@ -631,9 +629,8 @@ def generate_single_varga(chart_json: str, chart_type: str, person_name: str = '
 
 def get_chart_json(chart_data) -> str:
     """Helper to convert chart data to JSON for caching."""
-    if hasattr(chart_data, 'dict'):
-        # Pydantic model - use dict() to get full structure
-        full_dict = chart_data.dict()
+    if hasattr(chart_data, "model_dump"):
+        full_dict = chart_data.model_dump()
         return json.dumps(full_dict, sort_keys=True, default=str)
     if isinstance(chart_data, dict):
         # Already a dict - serialize as-is (keep all keys including vargas)

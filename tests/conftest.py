@@ -83,3 +83,20 @@ def planet_factory():
         defaults.update(overrides)
         return PlanetPosition(**defaults)
     return _create
+
+
+MANUAL_PROVIDER_CHECKS = {
+    "ai/test_ai.py",
+    "ai/test_grounding.py",
+    "ai/test_thinking.py",
+    "ai/blind_test/test_single_question.py",
+    "test_vedastro_local.py",
+}
+
+
+def pytest_ignore_collect(collection_path, config):
+    """Keep online and environment-dependent examples out of the offline suite."""
+    tests_dir = Path(__file__).resolve().parent
+    if not collection_path.is_relative_to(tests_dir):
+        return None
+    return collection_path.relative_to(tests_dir).as_posix() in MANUAL_PROVIDER_CHECKS

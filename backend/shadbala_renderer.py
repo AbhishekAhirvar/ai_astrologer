@@ -46,17 +46,11 @@ def create_shadbala_plots(chart: ChartResponse, output_dir: str, shadbala_data: 
         # Green if strong, Red if weak
         colors.append('#2ecc71' if val >= req else '#e74c3c')
 
-    timestamp = int(os.path.getmtime(output_dir) if os.path.exists(output_dir) else 0)
-    # Use random hash or timestamp to avoid cache collision? Logic in app calls this uniquely?
-    # App passes output_dir. We should generate unique filename.
-    # Actually app.py handles cleanup.
-    
-    bar_path = os.path.join(output_dir, f"shadbala_bar_{chart.metadata.name.replace(' ', '_')}.png")
-    radar_path = os.path.join(output_dir, f"shadbala_radar_{chart.metadata.name.replace(' ', '_')}.png")
-    
+    bar_path = os.path.join(output_dir, "shadbala_bar.png")
+
     # 1. Bar Chart
     plt.figure(figsize=(10, 6))
-    bars = plt.bar(labels, values, color=colors)
+    plt.bar(labels, values, color=colors)
     plt.axhline(y=350, color='gray', linestyle='--', alpha=0.5, label='Avg Requirement') # Approx
     
     # Add Minimum Required Markers
